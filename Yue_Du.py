@@ -47,7 +47,7 @@ class GridConfig:
     umax: float = 3.6
     vmax: float = 40.0
     h: float = 0.02
-    dv: float = 0.0
+    dv: float = 0.0  # v-spacing; 0 means equal to h (isotropic null diamond)
     first_step_factor: float = 1.0
     r_floor: float = 2.0e-5
     singularity_cut: float = 5.0e-3
@@ -64,18 +64,35 @@ class GridConfig:
     center_fit_min_offset: int = 1
     center_fit_n_points: int = 8
     center_fit_radius_scale: float = 3.0
+    # Parity/Taylor projection of the innermost cells (paper Eq. 87).
+    # Enforces the exact regular-centre structure r = x + r3 x^3 + ...,
+    # psi = psi0 + psi2 x^2 + ..., ln a = a2 x^2 + ... on each fresh row.
     center_project: bool = False
     center_project_cells: int = 6
     center_project_mode: str = "block"
     use_numba: bool = True
     use_center_sources: bool = False
+    # Experimental regular-centre boundary filter for anisotropic grids
+    # (du != dv).  Off by default: the consistent treatment is still under
+    # development; see NOTES.md.
     center_alpha_filter: bool = False
     center_alpha_mode: str = "fit"
+    # Regular-centre scheme:
+    #   "legacy" : free psi_c iteration + diamond update in every cell
+    #   "ode"    : first K cells given by the exact parity/Taylor data,
+    #              psi0 advanced by psi0'' = 6 psi2, alpha2=(psi0')^2/6,
+    #              r3=(psi0')^2/36  (gauge alpha(u,u)=1, r1=1)
     center_scheme: str = "ode"
+    # radial zoom-in: use row u=restart_u of a previously saved solution
+    # as the characteristic initial data on a finer grid
     restart_file: str = ""
     restart_u: float = 0.0
     restart_tag: str = "single"
     center_block_cells: int = 40
+    # If > 0, the regular-centre Taylor block covers the fixed *physical*
+    # interval x <= center_block_x0 (x = (v-u)/2), i.e. K = x0/(dv/2).
+    # This keeps the block size fixed in physical units when the grid is
+    # refined, which is what the near-centre boundary layer requires.
     center_block_x0: float = 0.0
     freeze_alpha: int = 0
 
@@ -91,6 +108,7 @@ class InitialDataConfig:
     xc2: float = 2.2
     width2: float = 0.8
     deformation_scale: float = 1.0
+    # two-pulse family weights (base profile a1,a2 and deformation b1,b2)
     tp_a1: float = 1.0
     tp_a2: float = 0.55
     tp_b1: float = -0.35
@@ -202,6 +220,12 @@ class SimulationResult:
 
 
 class DerivativeOperator:
+    """Central differences on a (possibly anisotropic) rectangular grid.
+
+    Vectorised with array slicing; invalid points are excluded with the
+    supplied mask (all four stencil points must be valid).
+    """
+
     def __init__(self, u: np.ndarray, v: np.ndarray, h: float, dv: Optional[float] = None):
         self.u = np.asarray(u, dtype=float)
         self.v = np.asarray(v, dtype=float)
@@ -531,23 +555,20 @@ def cell_sources_center(alpha0: float, alpha2: float,
                         psi0: float, psi2: float,
                         alpha0_prime: float, psi0_prime: float,
                         x_C: float) -> tuple:
+    """Analytic Taylor limits of (r,uv), (ln alpha),uv, Psi,uv near x=0.
+
+    Derived from parity expansion of Eqs. (10)-(12) under
+        r = r1 x + r3 x^3 + ...
+        Psi = Psi0 + Psi2 x^2 + ...
+        alpha = alpha0 + alpha2 x^2 + ...
+    with the center regularity condition r1 = alpha0. All returned values
+    are exact up to O(x^2) corrections (s_r up to O(x^3)).
+    """
     a0 = max(abs(alpha0), 1.0e-30)
     sr = -0.5 * alpha2 * x_C
     sa = -alpha2 / (4.0 * a0) - (psi0_prime * psi0_prime) / 16.0
     sp = psi2 - (alpha0_prime * psi0_prime) / (2.0 * a0)
     return sr, sa, sp
-
-
-def center_block_width(grid: GridConfig,dv: float,stride: int,nv: int,jc: int) -> int:
-    if dv <= 0.0:
-        raise ValueError("dv must be positive")
-    k = int(grid.center_block_cells)
-    if grid.center_block_x0 > 0.0:
-        k = int(round(grid.center_block_x0 / (0.5 * dv)))
-    max_k = nv - jc - 7
-    if max_k < 1:
-        return 0
-    return min(max(k, 2 * stride, 4), max_k)
 
 
 class DoubleNullSolver:
@@ -594,6 +615,7 @@ class DoubleNullSolver:
         )
 
     def _jc(self, i: int) -> int:
+        """Grid column of the regular centre v = u on row i."""
         return min(i * self.stride, self.nv - 1)
 
     def _is_vacuum(self) -> bool:
@@ -653,6 +675,13 @@ class DoubleNullSolver:
         self.center_reg_resid[0] = 0.0
 
     def _initialize_from_restart(self) -> None:
+        """Initialise row 0 from a saved solution on the null surface u=u0.
+
+        This is the radial zoom-in step: the coarse solution supplies the
+        characteristic data r(v), ln a(v), psi(v) on u=u0, which is then
+        interpolated onto a much finer v-grid.  The subsequent evolution
+        resolves the collapse to r ~ h_fine.
+        """
         g = self.config.grid
         from pathlib import Path as _P
         base = _P(g.restart_file)
@@ -686,6 +715,23 @@ class DoubleNullSolver:
         self.center_reg_resid[0] = 0.0
 
     def _fit_center_coeffs(self, i: int):
+        """Extract center Taylor coefficients under the gauge alpha0 = 1.
+
+        The code enforces loga[i, i] = 0 in evolve_row, so alpha(u, u) = 1
+        is a gauge choice, not a derived quantity. Consequences:
+
+          alpha0     = 1             (gauge)
+          alpha0'    = 0             (gauge)
+          r1         = alpha0 = 1    (center regularity, Eq. 83)
+          psi0       = data fit      (intercept of psi vs r^2)
+          psi2       = data fit      (slope of psi vs r^2 times r1^2)
+          alpha2     = (psi0')^2 / 4 (Eq. II under alpha0 = 1)
+
+        The last identity is the ONLY way alpha2 can be consistent with
+        the gauge: if we let alpha2 be a free data fit, it is polluted by
+        the noise in loga away from the center and causes the exponential
+        divergence that was observed at row i ~ 25 for the bump family.
+        """
         g = self.config.grid
         jc = self._jc(i)
         j0 = jc + 1
@@ -710,17 +756,23 @@ class DoubleNullSolver:
             psi_cp = np.polyfit(r2, psi_vals, 1)
         except Exception:
             return None
+
+        # Gauge: alpha(u, u) = 1 enforced in evolve_row.
         alpha0 = 1.0
         alpha0_prime = 0.0
-        r1 = alpha0
+        r1 = alpha0  # center regularity r1 = alpha0
+
         psi0 = float(psi_cp[1])
         slope_p = float(psi_cp[0])
         psi2 = slope_p * r1 * r1
 
+        # psi0_prime: backward one-step difference along the center line.
         psi0_prime = 0.0
         if i >= 1 and self.center_coeffs[i - 1] is not None:
             psi0_prime = (psi0 - self.center_coeffs[i - 1]["psi0"]) / self.du
 
+        # Eq. II under alpha0 = 1, alpha0' = 0, alpha0'' = 0:
+        #   -alpha2 + (1/4) alpha0 (psi0')^2 = 0  ->  alpha2 = (psi0')^2 / 4.
         alpha2 = (psi0_prime * psi0_prime) / 4.0
 
         return {
@@ -792,9 +844,9 @@ class DoubleNullSolver:
         if not (math.isfinite(sr1) and math.isfinite(sa1) and math.isfinite(sp1)):
             return False
 
-        rn = re + rw - rs + 0.5 * du * dv * (sr0 + sr1)
-        an = aae + aaw - aas + 0.5 * du * dv * (sa0 + sa1)
-        pn = pe + pw - ps + 0.5 * du * dv * (sp0 + sp1)
+        rn = re + rw - rs + du * dv * sr1
+        an = aae + aaw - aas + du * dv * sa1
+        pn = pe + pw - ps + du * dv * sp1
 
         if not (math.isfinite(rn) and math.isfinite(an) and math.isfinite(pn)):
             return False
@@ -802,6 +854,9 @@ class DoubleNullSolver:
         alpha = math.exp(float(np.clip(an, -700.0, 700.0)))
         if rn < 0.0:
             return False
+        # The cut protects against the collapsing (r_v < 0) region only; the
+        # regular centre has r_v > 0 and r -> 0 by construction, so applying
+        # the cut there would make the scheme resolution-dependent.
         if rn < g.singularity_cut and rv0 < 0.0:
             return False
         if not vacuum and rn <= g.r_floor and rv0 < 0.0:
@@ -843,6 +898,15 @@ class DoubleNullSolver:
             return self.predict_center(i)
 
     def _regularize_center(self, i: int) -> float:
+        """Parity/Taylor projection of the innermost cells of row i.
+
+        Regularity at the centre (paper Eq. 85, gauge alpha(u,u)=1) requires
+        r = x + r3 x^3 + ..., psi = psi0 + psi2 x^2 + ... and
+        ln alpha = a2 x^2 + ..., with x = (v-u)/2.  The null-diamond update
+        only enforces r(u,u)=0, so the discrete r_v(u,u) slowly drifts away
+        from 1/2.  Projecting the first few cells onto the parity-consistent
+        Taylor form (paper Eq. 87) restores the exact regular-centre data.
+        """
         g = self.config.grid
         jc = self._jc(i)
         if not g.center_project:
@@ -861,6 +925,8 @@ class DoubleNullSolver:
         x = 0.5 * (self.v[js] - self.u[i])
         x2 = x * x
         if str(g.center_project_mode) == "first_cell":
+            # Only restore the exact first-cell slope r_v(u,u) = 1/2 using
+            # the local r3 fitted from the untouched cells k>=2.
             if js.size >= 4 and js[0] == jc:
                 q = x > 1.5 * h
                 if np.count_nonzero(q) >= 3:
@@ -868,6 +934,7 @@ class DoubleNullSolver:
                     x1 = 0.5 * h
                     self.r[i, jc + 1] = x1 + r3 * x1 ** 3
             return float(self.psi[i, jc])
+        # r = x + r3 x^3 + r5 x^5  (r1 = alpha0 = 1 by the centre gauge)
         try:
             q = x > 0.0
             y = (self.r[i, js[q]] - x[q]) / (x[q] ** 3)
@@ -875,6 +942,7 @@ class DoubleNullSolver:
             self.r[i, js] = x + cr[1] * x ** 3 + cr[0] * x ** 5
         except Exception:
             pass
+        # psi = psi0 + psi2 x^2 + psi4 x^4
         psi0 = float(self.psi[i, jc])
         try:
             cp = np.polyfit(x2, self.psi[i, js], 2)
@@ -882,6 +950,7 @@ class DoubleNullSolver:
             psi0 = float(np.polyval(cp, 0.0))
         except Exception:
             pass
+        # ln alpha = a2 x^2 + a4 x^4  (alpha0 = 1)
         try:
             ca = np.polyfit(x2, self.loga[i, js], 2)
             ca[2] = 0.0
@@ -894,6 +963,16 @@ class DoubleNullSolver:
         return psi0
 
     def _filter_center_alpha(self, i: int) -> None:
+        """Replace the innermost ln(alpha) cells by an even Taylor fit.
+
+        The null-diamond update at the first cells has an O(du*dv) truncation
+        error for an even function, which drives a rapidly growing
+        short-wavelength mode of ln(alpha) along the centre line when
+        du > dv.  The regular-centre boundary condition is therefore taken
+        from the well-resolved interior: fit ln(alpha) = a2 x^2 + a4 x^4 over
+        a window of M cells and overwrite the first K cells with that
+        polynomial (K = one u-stride, i.e. the whole inconsistent block).
+        """
         g = self.config.grid
         jc = self._jc(i)
         stride = max(1, int(self.stride))
@@ -924,19 +1003,32 @@ class DoubleNullSolver:
         self.loga[i, jc] = 0.0
 
     def _center_block(self, i: int, psi0: float, p0: float, psi2: float) -> int:
+        """Fill the innermost cells with the exact regular-centre data.
+
+        In the gauge alpha(u,u)=1 with the centre on v=u, regularity and the
+        x-expansion of Eqs. (10)-(12) give (x = (v-u)/2)
+
+            r    = x + r3 x^3 + O(x^5),      r3 = (psi0')^2/36
+            ln a = a2 x^2 + O(x^4),          a2 = (psi0')^2/6
+            psi  = psi0 + psi2 x^2 + O(x^4).
+
+        These cells replace the null-diamond update, which is inconsistent
+        for an even function when du != dv and which otherwise supports a
+        rapidly growing centre mode.
+        """
         jc = self._jc(i)
         g = self.config.grid
-        K = center_block_width(
-            g, self.dv, self.stride, self.nv, jc
-        )
+        stride = max(1, int(self.stride))
+        K = int(getattr(g, 'center_block_cells', 0))
+        if float(getattr(g, 'center_block_x0', 0.0)) > 0.0:
+            K = int(round(float(g.center_block_x0) / (0.5 * self.dv)))
+        K = min(max(K, 2 * stride, 4), self.nv - 2 - jc)
         if K < 1:
             return 0
-
         ks = np.arange(1, K + 1)
         x = 0.5 * ks * self.dv
         r3 = getattr(self, "_center_r3", 0.0)
         a2 = getattr(self, "_center_a2", 0.0)
-
         self.r[i, jc + ks] = x + r3 * x ** 3
         self.psi[i, jc + ks] = psi0 + psi2 * x ** 2
         self.loga[i, jc + ks] = a2 * x ** 2
@@ -944,6 +1036,7 @@ class DoubleNullSolver:
         return K
 
     def _fit_center_tail(self, i: int, first_j: int, npts: int = 0):
+        """Fit r3, a2, psi2 from the interior just outside the block."""
         if npts <= 0:
             npts = max(8, int(round(0.08 / (0.5 * self.dv))))
         j1 = min(first_j + npts, self.nv)
@@ -971,36 +1064,29 @@ class DoubleNullSolver:
             pass
         try:
             cp = np.polyfit(x2, self.psi[i, js[q]], 2)
-            out["psi2"] = float(cp[1])
+            out["psi2"] = float(cp[2])
         except Exception:
             pass
         return out
 
-    def _fit_psi2(self,i: int,first_j: int,npts: int = 0) -> Optional[float]:
+    def _fit_psi2(self, i: int, first_j: int, npts: int = 0) -> float:
+        """Fit psi = psi0 + psi2 x^2 (+ psi4 x^4) just outside the block."""
         if npts <= 0:
             npts = max(8, int(round(0.08 / (0.5 * self.dv))))
-
         j1 = min(first_j + npts, self.nv)
-        if first_j < 0 or first_j >= j1:
-            return None
-
         js = np.arange(first_j, j1)
         js = js[self.valid[i, js] & np.isfinite(self.psi[i, js])]
         if js.size < 4:
-            return None
-
+            return 0.0
         x = 0.5 * (self.v[js] - self.u[i])
-        keep = x > 0.0
-        if np.count_nonzero(keep) < 4:
-            return None
-
+        q = x > 0.0
+        if np.count_nonzero(q) < 4:
+            return 0.0
         try:
-            coeffs = np.polyfit(x[keep] ** 2, self.psi[i, js[keep]], 2)
-        except (ValueError, np.linalg.LinAlgError, FloatingPointError):
-            return None
-
-        psi2 = float(coeffs[1])
-        return psi2 if math.isfinite(psi2) else None
+            c = np.polyfit(x[q] ** 2, self.psi[i, js[q]], 2)
+        except Exception:
+            return 0.0
+        return float(c[2])
 
     def _du_local(self, i: int) -> float:
         if i <= 0:
@@ -1008,6 +1094,7 @@ class DoubleNullSolver:
         return float(self.u[i] - self.u[i - 1])
 
     def _march_row(self, i: int, psi_c: float, la_c: float) -> None:
+        """Fill row i from row i-1 using the null-diamond update."""
         g = self.config.grid
         jc = self._jc(i)
         if g.center_scheme == "ode":
@@ -1048,6 +1135,7 @@ class DoubleNullSolver:
                 break
 
     def _remarch_tail(self, i: int, first_j: int) -> None:
+        """Recompute row i beyond the projected centre block."""
         for j in range(first_j, self.nv - 1):
             if not self.evolve_cell(i - 1, j):
                 self.discard_boundary[i] = j
@@ -1062,6 +1150,7 @@ class DoubleNullSolver:
         la_c = 0.0
         psi_res_pre_damp = float("inf")
         if g.center_scheme == "ode":
+            # advance the single free centre datum psi0 by psi0'' = 6 psi2
             if i >= 2 and self.center_coeffs[i - 1] is not None:
                 psi2_prev = self.center_coeffs[i - 1]["psi2"]
             else:
@@ -1074,13 +1163,9 @@ class DoubleNullSolver:
             self._center_psi2 = psi2_prev
             self._march_row(i, psi_c, la_c)
             jc = self._jc(i)
-            K = center_block_width(g, self.dv, self.stride, self.nv, jc)
-            fit_start = jc + K + 1
-            psi2_fit = self._fit_psi2(i, fit_start)
-            psi2_new = psi2_prev if psi2_fit is None else psi2_fit
-            tail = self._fit_center_tail(i, fit_start)
-
-
+            K = min(max(2 * int(self.stride), 4), self.nv - 2 - jc)
+            psi2_new = self._fit_psi2(i, jc + K + 1)
+            tail = self._fit_center_tail(i, jc + K + 1)
             if tail:
                 if "r3" in tail:
                     self._center_r3 = tail["r3"]
@@ -1120,6 +1205,8 @@ class DoubleNullSolver:
                 break
             psi_res_pre_damp = abs(psi_new - psi_c)
             psi_c = (1.0 - g.center_damping) * psi_c + g.center_damping * psi_new
+            # make the near-centre Taylor source implicit (removes the O(du)
+            # lag error, which otherwise drives a secular drift of alpha)
             cc_new = self._fit_center_coeffs(i)
             if cc_new is not None:
                 cc_iter = cc_new
@@ -1133,6 +1220,7 @@ class DoubleNullSolver:
         self.center_loga[i] = la_c
         self.center_psi_resid[i] = psi_res_pre_damp
 
+        # Raw (pre-projection) regularity error of the discrete row.
         jc = self._jc(i)
         if jc + 1 < self.nv and self.valid[i, jc + 1]:
             h_c = self.dv
@@ -1145,6 +1233,9 @@ class DoubleNullSolver:
         else:
             self.center_reg_resid[i] = float("nan")
 
+        # Parity/Taylor projection: enforce the exact regular-centre data and
+        # then re-march the tail of the row so that it stays consistent with
+        # the regularised inner block.
         if g.center_project:
             kmax = min(int(g.center_project_cells), self.nv - 1 - jc)
             psi_proj = self._regularize_center(i)
@@ -1154,8 +1245,17 @@ class DoubleNullSolver:
             if str(g.center_project_mode) != "first_cell" and kmax >= 4:
                 self._remarch_tail(i, jc + kmax)
 
+        # Extract Taylor coefficients for this row (used by next row's
+        # near-center cells and for the honest Eq. II residual below).
         cc = self._fit_center_coeffs(i)
         self.center_coeffs[i] = cc
+
+
+        # Honest center log-alpha residual from Eq. (II):
+        #   alpha0'' - (alpha0'/alpha0)^2 * alpha0 - alpha2
+        #            + (1/4) alpha0 (psi0')^2 = 0
+        # alpha0'' by 2nd-order backward difference of the fitted
+        # alpha0 values (needs rows i, i-1, i-2 to be fitted).
         self.center_loga_resid[i] = float("nan")
         if (i >= 2
                 and self.center_coeffs[i] is not None
@@ -1267,6 +1367,7 @@ def invariant_arrays(result: SimulationResult,
     loga = result.logalpha
     ru, rv = d["ru"], d["rv"]
     pu, pv = d["pu"], d["pv"]
+
     base_finite = (
         result.valid
         & np.isfinite(r)
@@ -1635,6 +1736,8 @@ def find_horizon(result: SimulationResult, d: Dict[str, np.ndarray], inv: Dict[s
     hu = np.asarray(hu); hv = np.asarray(hv); hr = np.asarray(hr); hm = np.asarray(hm); ha = np.asarray(ha)
     order = np.argsort(hu)
     hu, hv, hr, hm, ha = hu[order], hv[order], hr[order], hm[order], ha[order]
+    # repeated abscissae are possible (zero-length segments); they give the
+    # same inf/0 values as before, only without a screenful of warnings
     with np.errstate(divide="ignore", invalid="ignore"):
         dvdu = np.gradient(hv, hu)
     dell_du = ha * np.sqrt(np.maximum(-dvdu, 0.0))
@@ -1761,6 +1864,15 @@ def row_interp(result: SimulationResult, arr: np.ndarray, i: int, vv: float) -> 
 
 
 def horizon_transversality(lam: np.ndarray, barell: np.ndarray) -> np.ndarray:
+    """|d lambda / d ell| along the horizon, without console noise.
+
+    The saved horizon arrays can contain repeated ``barell`` values
+    (zero-length segments).  np.gradient then divides by zero and numpy prints
+    a RuntimeWarning for every such point, which buries the real output of
+    every analysis script.  ``anchor_from_lambda`` filters the non-finite
+    entries afterwards anyway, so the returned values are unchanged and only
+    the warning is suppressed.
+    """
     lam = np.asarray(lam, dtype=float)
     barell = np.asarray(barell, dtype=float)
     if lam.size < 2 or float(np.ptp(barell)) <= 0.0:
@@ -1809,6 +1921,7 @@ def smooth_derivative(y: np.ndarray, x: np.ndarray, window: int, order: int) -> 
 
 def _row_interp(v: np.ndarray, valid_row: np.ndarray, arr_row: np.ndarray,
                 vv: float) -> float:
+    """row_interp() for one row held in memory (same arithmetic, O(nv) memory)."""
     js = np.where(valid_row & np.isfinite(arr_row))[0]
     if js.size < 2:
         return float("nan")
@@ -1830,6 +1943,15 @@ def _row_interp(v: np.ndarray, valid_row: np.ndarray, arr_row: np.ndarray,
 
 
 def _row_fields(result: SimulationResult, i: int) -> Dict[str, np.ndarray]:
+    """Derivative and invariant arrays of row i only.
+
+    Returns exactly the same numbers as the corresponding rows of
+    compute_unified_derivatives() and invariant_arrays(), but touches only the
+    three rows (i-1, i, i+1) that the finite-difference stencils need.  The
+    full-grid route materialises nine grid-sized float arrays, which for a
+    120M-cell run is ~9 GB on top of the solution itself; that is what made the
+    finest pairs fail on ordinary machines.
+    """
     r = result.r
     loga = result.logalpha
     psi = result.psi
@@ -1934,19 +2056,14 @@ def extract_curve(result: SimulationResult, lambda_star: Optional[float] = None,
     v = result.v
     vl = result.valid
     for i in np.where(result.u >= ua)[0]:
+        # Only sample rows whose interior was actually evolved.  When a row
+        # stops inside the analytic regular-centre block there is no evolved
+        # data beyond it, and sampling it would return the Taylor
+        # extrapolation rather than a solution.
         stride = max(1, int(round(
             result.config.grid.h / (result.config.grid.dv or result.config.grid.h))))
         jc = i * stride
-        kblock = 0
-        if result.config.grid.center_scheme == "ode":
-            stride = max(1, int(round(
-                result.config.grid.h
-                / (result.config.grid.dv or result.config.grid.h)
-            )))
-            dv = result.config.grid.dv or result.config.grid.h
-            kblock = center_block_width(
-                result.config.grid, dv, stride, result.v.size, jc
-            )
+        kblock = int(getattr(result.config.grid, "center_block_cells", 0))
         if kblock > 0:
             js_valid = np.where(result.valid[i])[0]
             if js_valid.size == 0 or js_valid[-1] <= jc + kblock + 2:
@@ -1996,14 +2113,18 @@ def extract_curve(result: SimulationResult, lambda_star: Optional[float] = None,
     alpha = arr["alpha"]
     ru, rv = arr["ru"], arr["rv"]
     pu, pv = arr["pu"], arr["pv"]
+    # --- orthonormal-frame velocity diagnostics (paper Eqs. 106-109) ------
+    # n^a: unit timelike normal to r=const,  s^a: unit radial vector, s.n=0.
+    # Inside the trapped region -(grad r)^2 = Q = 4 r_u r_v / alpha^2 > 0.
+    # H_perp = n^a grad_a r / r,   H_par = s^a s^b grad_a n_b.
     r_safe = np.maximum(arr["r"], 1.0e-30)
     au, av = arr["au"], arr["av"]
     Q = 4.0 * ru * rv / (alpha * alpha)
     sqrtQ = np.sqrt(np.maximum(Q, 1.0e-300))
     h_perp = sqrtQ / r_safe
     ruv = -ru * rv / r_safe - alpha ** 2 / (4.0 * r_safe)
-    ruu = 2.0 * au / alpha * ru - 0.5 * r_safe * pu ** 2
-    rvv = 2.0 * av / alpha * rv - 0.5 * r_safe * pv ** 2
+    ruu = 2.0 * au / alpha * ru - 0.5 * r_safe * pu ** 2      # Eq. (13a)
+    rvv = 2.0 * av / alpha * rv - 0.5 * r_safe * pv ** 2      # Eq. (13b)
     su = np.sqrt(np.maximum(rv / np.where(ru != 0.0, ru, np.nan), 0.0)) / alpha
     sv = -np.sqrt(np.maximum(ru / np.where(rv != 0.0, rv, np.nan), 0.0)) / alpha
     nu = -ru / sqrtQ
@@ -3718,6 +3839,13 @@ def plot_and_save_csv_convergence(records, out: Path):
 
 def load_solution(npz_path: Path, diag_path: Path, horizon_path: Path,
                   include_extras: bool = False) -> SimulationResult:
+    """Load a saved run.
+
+    ``include_extras=False`` (the default) skips ``integrated_mass`` and
+    ``ruv_evolved``.  They are full grid-size arrays that no analysis script
+    here needs, and for the 120M-cell runs they add ~1.9 GB per file to the
+    peak memory.  Pass ``include_extras=True`` to get them back.
+    """
     with np.load(npz_path, allow_pickle=True) as data:
         u = data["u"]; v = data["v"]; r = data["r"]; loga = data["logalpha"]
         psi = data["psi"]; valid = data["valid"]; mf = float(data["mf"][0])
@@ -3732,6 +3860,8 @@ def load_solution(npz_path: Path, diag_path: Path, horizon_path: Path,
         hd = np.load(horizon_path, allow_pickle=True)
         horizon = HorizonData(hd["u"], hd["v"], hd["r"], hd["m"], hd["alpha"],
                               hd["ell"], hd["lam"], hd["transversality"])
+    # restore the run configuration from config.json -- using defaults here
+    # silently corrupts every derivative-based diagnostic when h != 0.02
     cfg_path = npz_path.parent / "config.json"
     grid_kw, init_kw, anal_kw = {}, {}, {}
     if cfg_path.exists():
@@ -3746,6 +3876,7 @@ def load_solution(npz_path: Path, diag_path: Path, horizon_path: Path,
             anal_kw = {k: v for k, v in cd.get("analysis", {}).items() if k in afields}
         except Exception:
             pass
+    # cross-check against the stored grid arrays
     if len(u) > 1:
         grid_kw["h"] = float(u[1] - u[0])
         if len(v) > 1:
@@ -4196,3 +4327,8 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+
+
+

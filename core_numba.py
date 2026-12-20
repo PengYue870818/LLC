@@ -1,14 +1,3 @@
-"""
-Optional numba-JIT acceleration kernels for the double-null row march
-(equations for r, ln a, and Psi on each null diamond). Imported lazily
-by `Yue_Du`; if numba is unavailable the solver falls back to a
-pure-Python loop that is numerically equivalent but ~100x slower and
-produces slightly different numbers near the singularity.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Numba kernels for the double-null Einstein-scalar solver.
@@ -29,12 +18,12 @@ import math
 from numba import njit
 
 
-@njit(cache=True, inline="always")
+@njit(cache=False, inline="always")
 def rv_is_negative(rs, re, rw, rn_pred):
     return ((re + rn_pred) - (rs + rw)) < 0.0
 
 
-@njit(cache=True, inline="always")
+@njit(cache=False, inline="always")
 def sources(r, loga, ru, rv, psu, psv, r_floor, freeze_alpha=0):
     a2 = math.exp(min(max(2.0 * loga, -700.0), 700.0))
     rr = abs(r)
@@ -51,7 +40,7 @@ def sources(r, loga, ru, rv, psu, psv, r_floor, freeze_alpha=0):
     return sr, sa, sp
 
 
-@njit(cache=True, inline="always")
+@njit(cache=False, inline="always")
 def sources_center(alpha0, alpha2, psi0, psi2, alpha0p, psi0p, x_C):
     a0 = abs(alpha0)
     if a0 < 1.0e-30:
@@ -62,7 +51,7 @@ def sources_center(alpha0, alpha2, psi0, psi2, alpha0p, psi0p, x_C):
     return sr, sa, sp
 
 
-@njit(cache=True)
+@njit(cache=False)
 def march_row(r, loga, psi, valid, ruv, i, jc, jstart, nv, du, dv,
               cc, use_cc, cut, r_floor, sing_cut,
               alpha_floor, alpha_ceiling, ru_max, rv_max, freeze_alpha=0):

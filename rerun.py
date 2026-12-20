@@ -1,17 +1,3 @@
-"""
-Driver that re-runs a saved production case with the current solver.
-Reads the grid / initial-data / analysis configuration from a
-`<tag>_provenance.json` in the seed_configs folder, applies optional
-command-line overrides (`grid.h=...`, `initial.amplitude=...`,
-`grid.restart_file=...`, etc.), invokes `Yue_Du.run_single`, and writes
-the `.npz` / `.json` / horizon products into the target output directory.
-
-    python rerun.py <src_dir> <tag> <dst_dir> [key.path=value ...]
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

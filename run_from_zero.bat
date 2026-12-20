@@ -1,19 +1,9 @@
-rem Windows one-click batch that locates `FigTab.py` (next to this .bat,
-rem in the parent / grandparent directory, in the cwd, or in one level of
-rem subfolders; you can also drag `FigTab.py` onto the .bat), and runs it
-rem with the active Python interpreter. Produces `FIGsTABs/` with every
-rem paper figure and table.
-
-rem Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-rem All rights reserved.
-
 @echo off
 setlocal
 cd /d "%~dp0"
 
 rem Use the Python that has numpy/scipy/numba/matplotlib.
-rem If "python" is not that interpreter, set the full path:
-rem set "PY=D:\Python\python.exe"
+rem If "python" is not that interpreter, set PY to the interpreter on this computer.
 set "PY=python"
 
 if not exist rerun.py (
