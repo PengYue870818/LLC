@@ -1,13 +1,3 @@
-"""
-Three-region constraint residuals for the strong-collapse runs
-(full_small_v2 and full_small_v2_h005): separates the matched-curve
-region, the outer region, and the near-centre region, and reports the
-L2 / Linf residuals of the Hamiltonian constraint in each.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

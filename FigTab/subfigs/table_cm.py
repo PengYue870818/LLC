@@ -1,12 +1,3 @@
-"""
-Independent extraction path: predicts the slope from C_m instead of
-C_psi, as a consistency check on the measured s_eps across the three
-resolution pairs (h = 1e-3, 5e-4, 2.5e-4).
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

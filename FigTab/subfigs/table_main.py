@@ -1,13 +1,3 @@
-"""
-Main results table: for each epsilon in {-1, 0.5, 1, 2} and each
-resolution pair, lists the compensating amplitude a(eps), the H^2
-distance d_X, the extracted C_psi values, the measured slope s_eps,
-the analytic prediction 4 (C_1^2 - C_0^2)/d_X, and their ratio.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

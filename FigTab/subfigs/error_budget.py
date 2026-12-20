@@ -1,12 +1,3 @@
-"""
-Error budget: how much the resolution change, smoothing-window choice,
-and mass mismatch contribute to the uncertainty on the measured slope
-s_eps. Prints a per-component breakdown used in the paper's error bar.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

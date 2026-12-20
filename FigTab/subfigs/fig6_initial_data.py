@@ -1,13 +1,3 @@
-"""
-Fig. 6. Initial-data profiles: the scalar pulse Psi(r) for the base run
-and the four epsilon perturbations (-1, 0.5, 1, 2) used throughout the
-paper.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

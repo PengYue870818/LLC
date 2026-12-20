@@ -1,13 +1,3 @@
-"""
-Gauge-robustness test: recomputes s_eps while sweeping the matching
-parameter lambda_* over 0.20-0.35 (the anchor scan of Sec. 11.5), to
-show that the measured slope does not depend on where the anchor S is
-chosen on the horizon.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

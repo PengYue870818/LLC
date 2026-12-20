@@ -1,13 +1,3 @@
-"""
-Table 1. Final mass M_f versus grid spacing h, read directly from the
-saved coarse and h = 5e-3 diagnostics. Reports the relative change with
-respect to the finest available resolution (and with respect to the
-coarse run for reference).
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

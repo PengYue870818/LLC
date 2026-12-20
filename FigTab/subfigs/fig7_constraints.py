@@ -1,13 +1,3 @@
-"""
-Fig. 7. Hamiltonian / momentum constraint residuals along the matched
-curve (or in the strong-collapse runs) for the two zoom pairs
-h = 1e-3 and h = 5e-4, demonstrating the residual level relative to the
-resolved scale.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

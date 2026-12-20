@@ -1,13 +1,3 @@
-"""
-Appendix Fig. 1. Causal (u,v) diagram of the matching prescription:
-regular centre v=u, trapping horizon r=2m, spacelike singular boundary,
-and the matched null curve gamma_{lambda*} with the anchor point at
-lambda* = 0.3.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

@@ -1,13 +1,3 @@
-"""
-Fig. 8. Equal-final-mass construction: (a) Misner-Sharp mass m along the
-trapping horizon for the base and four epsilon-perturbed runs; (b) the
-difference from the base, showing the equal-mass matching to within
-5e-4.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

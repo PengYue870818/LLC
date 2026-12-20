@@ -1,14 +1,3 @@
-"""
-Appendix Figs. 3, 4, 5. Finite-data conditioning test on the equal-mass
-base/perturbed pairs: the raw quotient Q_K = |ln K1 - ln K0| / d_X, the
-signed slope versus |ln rho| with the linear fit and the analytic
-prediction, and the nested-window slope stability across three grid
-resolutions.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).

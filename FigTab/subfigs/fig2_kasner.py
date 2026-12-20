@@ -1,13 +1,3 @@
-"""
-Fig. 2. Identification of the resolved Kasner window on the matched
-curve: plots C_psi^2, C_m^2, curvature slope and the analytic prediction
-6 + 4 C_psi^2, and marks the rho-interval where the Kasner constraints
-are satisfied.
-
-Copyright (c) Peng Yue, Jinghui Zhang, Jiangyong Du
-All rights reserved.
-"""
-
 #!/usr/bin/env python3
 # Companion code for the paper.  All production figures use the matching
 # anchor lambda_star = 0.3 (the anchor scan of Sec. 11.5 uses 0.20-0.35).
